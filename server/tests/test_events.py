@@ -588,3 +588,89 @@ def test_us115_edit_missing_event_returns_404(client, auth_headers):
     )
 
     assert response.status_code == 404
+
+# ---------------------------------------------------------------------------
+# US 178 – בחירת סוג תיאום מועד באירוע (T42)
+# ---------------------------------------------------------------------------
+
+def test_us178_create_event_defaults_to_fixed_date_mode(client, auth_headers):
+    """ברירת המחדל ביצירת אירוע היא תאריך קבוע (fixed)."""
+
+    response = _create_event(
+        client,
+        auth_headers,
+        fixed_datetime="2027-01-10T18:00:00+00:00"
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["date_mode"] == "fixed"
+    assert body["fixed_datetime"] == "2027-01-10T18:00:00+00:00"
+
+
+def test_us178_rejects_invalid_date_mode(client, auth_headers):
+    """ערך date_mode שאינו fixed/poll נדחה ב-422."""
+
+    response = _create_event(client, auth_headers, date_mode="invalid")
+
+    assert response.status_code == 422
+
+
+def test_us178_switch_to_poll_preserves_fixed_datetime_if_not_cleared(
+    client, auth_headers
+):
+    """מעבר מ-fixed ל-poll לא מוחק fixed_datetime אם לא נשלח איפוס מפורש."""
+
+    event_id = _create_event(
+        client,
+        auth_headers,
+        date_mode="fixed",
+        fixed_datetime="2027-01-10T18:00:00+00:00"
+    ).json()["id"]
+
+    response = client.patch(
+        f"/api/events/{event_id}",
+        headers=auth_headers,
+        json={
+            "date_mode": "poll",
+            "poll_deadline": "2027-01-05T12:00:00+00:00",
+            "date_options": [
+                "2027-01-10T18:00:00+00:00",
+                "2027-01-12T18:00:00+00:00",
+            ],
+        },
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["date_mode"] == "poll"
+    assert body["fixed_datetime"] == "2027-01-10T18:00:00+00:00"
+
+
+def test_us178_non_organizer_cannot_change_date_mode(
+    client, auth_headers, other_headers
+):
+    """משתמשת שאינה המארגנת מקבלת 403 בעדכון date_mode."""
+
+    event_id = _create_event(client, auth_headers).json()["id"]
+
+    response = client.patch(
+        f"/api/events/{event_id}",
+        headers=other_headers,
+        json={"date_mode": "poll"},
+    )
+
+    assert response.status_code == 403
+
+
+def test_us178_requires_authentication(client, auth_headers):
+    """שינוי date_mode דורש התחברות (401)."""
+
+    event_id = _create_event(client, auth_headers).json()["id"]
+
+    response = client.patch(
+        f"/api/events/{event_id}",
+        json={"date_mode": "poll"},
+    )
+
+    assert response.status_code == 401
